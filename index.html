@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Telegram VC - Amplifier</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@700&display=swap">
+<style>
+  body { font-family: 'Plus Jakarta Sans', sans-serif; background: #0e1621; color: #f5f5f5; }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  @keyframes pulseGlow {
+    0% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.7); }
+    70% { box-shadow: 0 0 0 20px rgba(229, 57, 53, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(229, 57, 53, 0); }
+  }
+  .active-mic { animation: pulseGlow 1.5s infinite; }
+</style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-start p-4">
+
+  <div class="w-full max-w-md bg-[#17212b] border border-[#232e3c] rounded-3xl p-6 shadow-2xl mt-4">
+
+    <!-- Header -->
+    <div class="flex items-center justify-between border-b border-[#232e3c] pb-4 mb-6">
+      <div class="flex items-center gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-red-600 to-indigo-700 flex items-center justify-center text-2xl shadow-lg">
+          🎙️
+        </div>
+        <div>
+          <h1 class="text-lg font-extrabold flex items-center gap-2">
+            <span>Telegram VC</span>
+            <span class="bg-red-500/20 text-red-400 text-xs px-2 py-0.5 rounded-full mono">AMPLIFIER</span>
+          </h1>
+          <p class="text-xs text-[#8696a7]">Heavy Bass & Voice Booster</p>
+        </div>
+      </div>
+      <div class="w-3 h-3 rounded-full bg-emerald-500 animate-ping"></div>
+    </div>
+
+    <!-- Main Big Button -->
+    <div class="text-center mb-6">
+      <button id="toggleBtn" onclick="toggleMic()" class="w-full py-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-lg shadow-xl transition transform active:scale-95 flex items-center justify-center gap-3">
+        <span id="btnIcon">🎙️</span> <span id="btnText">START MIC AMPLIFIER</span>
+      </button>
+      <p class="text-[11px] text-[#8696a7] mt-2">Tap to start live mic amplification & bass boost</p>
+    </div>
+
+    <!-- Visualizer Canvas -->
+    <div class="bg-[#0e1621] rounded-2xl p-3 border border-[#232e3c] mb-6">
+      <div class="text-[10px] font-bold text-[#8696a7] uppercase mb-1 flex justify-between">
+        <span>Mic Spectrum Wave</span>
+        <span id="statusText" class="text-emerald-400">Ready</span>
+      </div>
+      <canvas id="visualizer" class="w-full h-20 rounded-lg"></canvas>
+    </div>
+
+    <!-- Controls / Sliders -->
+    <div class="space-y-4 bg-[#0e1621] p-4 rounded-2xl border border-[#232e3c] mb-6">
+      <div>
+        <div class="flex justify-between text-xs font-bold mb-1">
+          <span>🔊 Bass Boost (LowShelf)</span>
+          <span id="bassVal" class="text-red-400 mono">+30 dB</span>
+        </div>
+        <input type="range" id="bassSlider" min="0" max="40" value="30" oninput="updateBass(this.value)" class="w-full accent-red-500 cursor-pointer">
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs font-bold mb-1">
+          <span>⚡ Gain Amplifier (Volume)</span>
+          <span id="gainVal" class="text-emerald-400 mono">5.0x</span>
+        </div>
+        <input type="range" id="gainSlider" min="1" max="15" value="5" step="0.5" oninput="updateGain(this.value)" class="w-full accent-emerald-500 cursor-pointer">
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs font-bold mb-1">
+          <span>👹 Monster Voice Distortion</span>
+          <span id="distVal" class="text-purple-400 mono">Off</span>
+        </div>
+        <input type="range" id="distSlider" min="0" max="800" value="0" oninput="updateDistortion(this.value)" class="w-full accent-purple-500 cursor-pointer">
+      </div>
+    </div>
+
+    <!-- Guide for Telegram -->
+    <div class="bg-blue-600/10 border border-blue-500/30 rounded-2xl p-4 text-xs text-blue-300 leading-relaxed">
+      <strong class="text-white block mb-1">💡 Telegram VC me kaise use karein?</strong>
+      1. Speaker output me earphones/headphones use karein (feedback bachane ke liye).<br>
+      2. PC pe hain toh <b>VB-Audio Virtual Cable</b> use karein taaki amplifier ka output Telegram ka mic bane.
+    </div>
+
+  </div>
+
+  <script>
+    let audioCtx = null;
+    let micStream = null;
+    let sourceNode = null;
+    let bassFilter = null;
+    let gainNode = null;
+    let distortionNode = null;
+    let analyser = null;
+    let isRunning = false;
+
+    async function toggleMic() {
+      const btn = document.getElementById('toggleBtn');
+      const btnIcon = document.getElementById('btnIcon');
+      const btnText = document.getElementById('btnText');
+      const statusText = document.getElementById('statusText');
+
+      if (!isRunning) {
+        try {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+          });
+
+          sourceNode = audioCtx.createMediaStreamSource(micStream);
+
+          // Bass Filter
+          bassFilter = audioCtx.createBiquadFilter();
+          bassFilter.type = 'lowshelf';
+          bassFilter.frequency.value = 250;
+          bassFilter.gain.value = parseFloat(document.getElementById('bassSlider').value);
+
+          // Gain Amplifier
+          gainNode = audioCtx.createGain();
+          gainNode.gain.value = parseFloat(document.getElementById('gainSlider').value);
+
+          // Distortion
+          distortionNode = audioCtx.createWaveShaper();
+          distortionNode.curve = makeDistortionCurve(parseFloat(document.getElementById('distSlider').value));
+
+          // Analyser for visualizer
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+
+          // Connect nodes: Mic -> Bass -> Distortion -> Gain -> Analyser -> Speakers
+          sourceNode.connect(bassFilter);
+          bassFilter.connect(distortionNode);
+          distortionNode.connect(gainNode);
+          gainNode.connect(analyser);
+          analyser.connect(audioCtx.destination);
+
+          isRunning = true;
+          btn.className = "w-full py-5 rounded-2xl bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white font-extrabold text-lg shadow-xl transition transform active:scale-95 flex items-center justify-center gap-3 active-mic";
+          btnIcon.textContent = "🔴";
+          btnText.textContent = "STOP AMPLIFIER";
+          statusText.textContent = "Amplifying & Boosting...";
+          statusText.className = "text-red-400 font-bold";
+
+          drawVisualizer();
+        } catch (err) {
+          alert("Mic Permission Denied or Error: " + err.message);
+        }
+      } else {
+        if (micStream) micStream.getTracks().forEach(t => t.stop());
+        if (audioCtx) audioCtx.close();
+        isRunning = false;
+        btn.className = "w-full py-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-lg shadow-xl transition transform active:scale-95 flex items-center justify-center gap-3";
+        btnIcon.textContent = "🎙️";
+        btnText.textContent = "START MIC AMPLIFIER";
+        statusText.textContent = "Ready";
+        statusText.className = "text-emerald-400";
+      }
+    }
+
+    function updateBass(val) {
+      document.getElementById('bassVal').textContent = `+${val} dB`;
+      if (bassFilter) bassFilter.gain.value = parseFloat(val);
+    }
+
+    function updateGain(val) {
+      document.getElementById('gainVal').textContent = `${val}x`;
+      if (gainNode) gainNode.gain.value = parseFloat(val);
+    }
+
+    function updateDistortion(val) {
+      document.getElementById('distVal').textContent = val == 0 ? "Off" : val;
+      if (distortionNode) distortionNode.curve = makeDistortionCurve(parseFloat(val));
+    }
+
+    function makeDistortionCurve(amount) {
+      if (amount === 0) return new Float32Array([0, 0]);
+      let k = amount, n_samples = 44100, curve = new Float32Array(n_samples), deg = Math.PI / 180;
+      for (let i = 0; i < n_samples; ++i) {
+        let x = (i * 2) / n_samples - 1;
+        curve[i] = ((3 + k) * x * 20 * deg) / (Math.PI + k * Math.abs(x));
+      }
+      return curve;
+    }
+
+    const canvas = document.getElementById('visualizer');
+    const canvasCtx = canvas.getContext('2d');
+
+    function drawVisualizer() {
+      if (!isRunning) {
+        canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
+        return;
+      }
+      requestAnimationFrame(drawVisualizer);
+
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+
+      const bufferLength = analyser.frequencyBinCount;
+      const dataArray = new Uint8Array(bufferLength);
+      analyser.getByteFrequencyData(dataArray);
+
+      canvasCtx.fillStyle = '#0e1621';
+      canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+      let barWidth = (canvas.width / bufferLength) * 2.5;
+      let barHeight;
+      let x = 0;
+
+      for (let i = 0; i < bufferLength; i++) {
+        barHeight = dataArray[i] / 2;
+
+        let r = barHeight + 25;
+        let g = 250 - barHeight;
+        let b = 50;
+
+        canvasCtx.fillStyle = `rgb(${r},${g},${b})`;
+        canvasCtx.fillRect(x, canvas.height - barHeight, barWidth, barHeight);
+
+        x += barWidth + 1;
+      }
+    }
+  </script>
+</body>
+</html>
